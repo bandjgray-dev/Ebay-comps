@@ -30,6 +30,7 @@ summary{cursor:pointer;font-weight:600}
 <div class="row" style="padding:0"><button id="save">Save</button></div></details>
 
 <div class="card"><div class="view" id="view">Start the camera or pick a photo</div>
+<div class="row" id="cropbar" style="display:none"><button id="goCrop">Identify</button><button class="g" id="goAll">Clear box</button></div>
 <div class="row"><button id="cam">Start camera</button><button id="snap" disabled>Snap</button></div>
 <div class="row t"><button class="g" id="up">Take photo</button><button class="g" id="gal">From gallery</button></div>
 <input type="file" id="file" accept="image/*" capture="environment" hidden><input type="file" id="file2" accept="image/*" hidden></div>
@@ -60,32 +61,48 @@ $("cam").onclick=async()=>{
     show(v);$("snap").disabled=false;$("cam").textContent="Restart"}
   catch(e){err("Camera blocked. Allow camera access for this site, or use Take photo / From gallery.")}
 };
-function toBlob(src,w,h){const s=Math.min(1,1600/Math.max(w,h));const c=document.createElement("canvas");c.width=w*s;c.height=h*s;
-  c.getContext("2d").drawImage(src,0,0,c.width,c.height);c.toBlob(identify,"image/jpeg",.85)}
+let orig=null,disp=null,sel=null,drag=null;
+function draw(){const x=disp.getContext("2d");x.drawImage(orig,0,0);
+  if(sel){x.fillStyle="rgba(0,0,0,.55)";x.fillRect(0,0,disp.width,disp.height);x.drawImage(orig,sel.x,sel.y,sel.w,sel.h,sel.x,sel.y,sel.w,sel.h);x.strokeStyle="#3ecf9a";x.lineWidth=Math.max(3,disp.width/200);x.strokeRect(sel.x,sel.y,sel.w,sel.h)}}
+function toBlob(src,w,h){const s=Math.min(1,1600/Math.max(w,h));orig=document.createElement("canvas");orig.width=w*s;orig.height=h*s;
+  orig.getContext("2d").drawImage(src,0,0,orig.width,orig.height);
+  disp=document.createElement("canvas");disp.width=orig.width;disp.height=orig.height;disp.style.cssText="width:100%;height:auto;display:block;touch-action:none";
+  sel=null;show(disp);$("view").style.aspectRatio="auto";draw();
+  $("cropbar").style.display="flex";$("res").hidden=false;$("out").hidden=true;$("status").textContent="Drag a box around the item for better results, then tap Identify.";
+  const pt=e=>{const r=disp.getBoundingClientRect(),k=disp.width/r.width;return{x:Math.max(0,Math.min(disp.width,(e.clientX-r.left)*k)),y:Math.max(0,Math.min(disp.height,(e.clientY-r.top)*k))}};
+  disp.onpointerdown=e=>{drag=pt(e);disp.setPointerCapture(e.pointerId)};
+  disp.onpointermove=e=>{if(!drag)return;const p=pt(e);sel={x:Math.min(drag.x,p.x),y:Math.min(drag.y,p.y),w:Math.abs(p.x-drag.x),h:Math.abs(p.y-drag.y)};draw()};
+  disp.onpointerup=()=>{drag=null};
+}
+$("goCrop").onclick=()=>{$("cropbar").style.display="none";let c=orig;
+  if(sel&&sel.w>30&&sel.h>30){c=document.createElement("canvas");c.width=sel.w;c.height=sel.h;c.getContext("2d").drawImage(orig,sel.x,sel.y,sel.w,sel.h,0,0,sel.w,sel.h)}
+  c.toBlob(identify,"image/jpeg",.9)};
+$("goAll").onclick=()=>{sel=null;draw()};
 $("snap").onclick=()=>{const v=$("view").querySelector("video");if(!v)return;const b=v;toBlob(v,v.videoWidth,v.videoHeight);stream&&stream.getTracks().forEach(t=>t.stop())};
 $("up").onclick=()=>$("file").click();$("gal").onclick=()=>$("file2").click();
 $("file").onchange=$("file2").onchange=e=>{const f=e.target.files[0];if(!f)return;
   const i=new Image();i.onload=()=>toBlob(i,i.width,i.height);i.src=URL.createObjectURL(f);e.target.value=""};
 const b64=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(",")[1]);f.readAsDataURL(b)});
-const PROMPT=`Identify the main item in this photo so it can be searched on eBay. First read any visible text: brand, model or part numbers, tags, labels, markings. Build a SHORT eBay search like a reseller would: brand plus model name or number (or brand plus item type if no model), 2-4 words, no colors, sizes, adjectives or filler. Short queries match more sold comps. Reply with ONLY JSON: {"seen":"one sentence on what you see, quoting any readable text","query":"2-4 words max","alternatives":["two alternate 2-3 word terms, one broader and one a different possible identification"]}`;
+const PROMPT=`Identify the main item in this photo so it can be searched on eBay. First read any visible text: brand, model or part numbers, tags, labels, markings. Then use Google Search to confirm the exact product name. Build a SHORT eBay search like a reseller would: brand plus model name or number (or brand plus item type if no model), 2-4 words, no colors, sizes, adjectives or filler. Short queries match more sold comps. Reply with ONLY JSON: {"seen":"one sentence on what you see, quoting any readable text","query":"2-4 words max","alternatives":["two alternate 2-3 word terms, one broader and one a different possible identification"]}`;
 async function identify(b){
   const key=store.get("gkey"),model=store.get("gmodel")||"gemini-3.7-flash";
-  const im=document.createElement("img");im.src=URL.createObjectURL(b);show(im);
+  $("view").style.aspectRatio="";$("cropbar").style.display="none";const im=document.createElement("img");im.src=URL.createObjectURL(b);show(im);
   if(!key){$("set").open=true;err("Add your Gemini API key in Settings first.");return}
   $("res").hidden=false;$("out").hidden=true;$("status").textContent="Identifying…";
   try{
-    const body=JSON.stringify({contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:await b64(b)}}]}],generationConfig:{responseMimeType:"application/json",temperature:.2}});
-    const call=m=>fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(m)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body});
+    const base={contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:await b64(b)}}]}],generationConfig:{temperature:.2}};
+    const bodyG=JSON.stringify({...base,tools:[{google_search:{}}]}),bodyP=JSON.stringify(base);
+    const call=(m,g)=>fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(m)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:g?bodyG:bodyP});
     const tries=[...new Set([model,"gemini-3.6-flash","gemini-3.5-flash","gemini-2.5-flash","gemini-3.5-flash-lite"])];let r,d,used;
     for(let i=0;i<tries.length;i++){
       used=tries[i];$("status").textContent="Trying "+used+"…";
       if(i>0)await new Promise(z=>setTimeout(z,700));
-      r=await call(used);d=await r.json();
+      r=await call(used,true);if(r.status===400)r=await call(used,false);d=await r.json();
       if(r.ok||![404,429,500,503].includes(r.status))break;
     }
     if(!r.ok)throw new Error(d.error&&d.error.message||"Request failed");
     const t=d.candidates[0].content.parts.map(p=>p.text||"").join("");
-    const j=JSON.parse(t.replace(/```json|```/g,"").trim());
+    const j=JSON.parse((t.match(/\{[\s\S]*\}/)||[t])[0]);
     setQ(j.query);const a=$("alts");a.replaceChildren();
     (j.alternatives||[]).slice(0,2).forEach(x=>{const n=document.createElement("button");n.className="g";n.textContent=x;n.onclick=()=>setQ(x);a.append(n)});
     $("status").textContent="["+used+"] I see: "+(j.seen||"(no description)");$("out").hidden=false;
