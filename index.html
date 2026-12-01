@@ -26,7 +26,7 @@ summary{cursor:pointer;font-weight:600}
 <details class="card pad" id="set"><summary>Settings (Gemini key)</summary>
 <p class="m">Get a free key at aistudio.google.com/apikey. It’s stored only in this browser.</p>
 <label for="key">Gemini API key</label><input type="password" id="key" autocomplete="off">
-<label for="model">Model</label><input type="text" id="model" value="gemini-2.5-flash">
+<label for="model">Model</label><input type="text" id="model" value="gemini-3.7-flash">
 <div class="row" style="padding:0"><button id="save">Save</button></div></details>
 
 <div class="card"><div class="view" id="view">Start the camera or pick a photo</div>
@@ -45,7 +45,7 @@ summary{cursor:pointer;font-weight:600}
 <script>
 const $=id=>document.getElementById(id);let stream=null;
 const store={get(k){try{return localStorage.getItem(k)||""}catch(e){return ""}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-$("key").value=store.get("gkey");$("model").value=store.get("gmodel")||"gemini-2.5-flash";
+$("key").value=store.get("gkey");$("model").value=store.get("gmodel")||"gemini-3.7-flash";
 if(!$("key").value)$("set").open=true;
 $("save").onclick=()=>{store.set("gkey",$("key").value.trim());store.set("gmodel",$("model").value.trim());$("set").open=false};
 const url=q=>"https://www.ebay.com/sch/i.html?_nkw="+encodeURIComponent(q)+"&LH_Sold=1&LH_Complete=1&_sop=13";
@@ -69,15 +69,20 @@ $("file").onchange=$("file2").onchange=e=>{const f=e.target.files[0];if(!f)retur
 const b64=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(",")[1]);f.readAsDataURL(b)});
 const PROMPT=`Identify the main item in this photo so it can be searched on eBay. First read any visible text: brand, model or part numbers, tags, labels, markings. Build a SHORT eBay search like a reseller would: brand plus model name or number (or brand plus item type if no model), 2-4 words, no colors, sizes, adjectives or filler. Short queries match more sold comps. Reply with ONLY JSON: {"seen":"one sentence on what you see, quoting any readable text","query":"2-4 words max","alternatives":["two alternate 2-3 word terms, one broader and one a different possible identification"]}`;
 async function identify(b){
-  const key=store.get("gkey"),model=store.get("gmodel")||"gemini-2.5-flash";
+  const key=store.get("gkey"),model=store.get("gmodel")||"gemini-3.7-flash";
   const im=document.createElement("img");im.src=URL.createObjectURL(b);show(im);
   if(!key){$("set").open=true;err("Add your Gemini API key in Settings first.");return}
   $("res").hidden=false;$("out").hidden=true;$("status").textContent="Identifying…";
   try{
-    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
-      method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},
-      body:JSON.stringify({contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:await b64(b)}}]}],generationConfig:{responseMimeType:"application/json",temperature:.2}})});
-    const d=await r.json();if(!r.ok)throw new Error(d.error&&d.error.message||"Request failed");
+    const body=JSON.stringify({contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:await b64(b)}}]}],generationConfig:{responseMimeType:"application/json",temperature:.2}});
+    const call=m=>fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(m)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body});
+    const tries=[model,model,model,"gemini-3.6-flash","gemini-3.6-flash"];let r,d;
+    for(let i=0;i<tries.length;i++){
+      if(i>0){$("status").textContent="Gemini is busy, retrying…";await new Promise(z=>setTimeout(z,1500*i))}
+      r=await call(tries[i]);d=await r.json();
+      if(r.ok||![429,500,503].includes(r.status))break;
+    }
+    if(!r.ok)throw new Error(d.error&&d.error.message||"Request failed");
     const t=d.candidates[0].content.parts.map(p=>p.text||"").join("");
     const j=JSON.parse(t.replace(/```json|```/g,"").trim());
     setQ(j.query);const a=$("alts");a.replaceChildren();
