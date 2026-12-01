@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sold Scanner</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1b1b18;--mut:#6b6a63;--acc:#0b6b4f;--onacc:#fff;--line:#e2e0d8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#141412;--card:#1e1e1b;--ink:#f1efe8;--mut:#9c9a90;--acc:#3ecf9a;--onacc:#0a1a14;--line:#33332e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:480px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 2px}p.s{color:var(--mut);margin:0 0 14px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin-bottom:14px}
+.view{aspect-ratio:4/3;background:#000;display:flex;align-items:center;justify-content:center;color:#aaa;font-size:14px}
+video,img{width:100%;height:100%;object-fit:cover;display:block}
+.row{display:flex;gap:10px;padding:12px}.row.t{padding-top:0}
+button,a.btn{flex:1;border:0;border-radius:12px;padding:13px;font:600 15px system-ui,sans-serif;background:var(--acc);color:var(--onacc);cursor:pointer;text-align:center;text-decoration:none}
+button.g{background:transparent;color:var(--ink);border:1px solid var(--line)}button:disabled{opacity:.5}
+.pad{padding:14px}label{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+input[type=text],input[type=password]{width:100%;margin:6px 0 12px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+.m{color:var(--mut);font-size:14px}.err{color:#c0392b;font-size:14px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.chips button{flex:none;padding:7px 11px;font-size:13px;font-weight:500}
+summary{cursor:pointer;font-weight:600}
+</style></head><body><main>
+<h1>Sold Scanner</h1>
+<p class="s">Snap an item, get a short search term, then see what it sold for on eBay, newest first.</p>
+
+<details class="card pad" id="set"><summary>Settings (Gemini key)</summary>
+<p class="m">Get a free key at aistudio.google.com/apikey. It’s stored only in this browser.</p>
+<label for="key">Gemini API key</label><input type="password" id="key" autocomplete="off">
+<label for="model">Model</label><input type="text" id="model" value="gemini-2.5-flash">
+<div class="row" style="padding:0"><button id="save">Save</button></div></details>
+
+<div class="card"><div class="view" id="view">Start the camera or pick a photo</div>
+<div class="row"><button id="cam">Start camera</button><button id="snap" disabled>Snap</button></div>
+<div class="row t"><button class="g" id="up">Take photo</button><button class="g" id="gal">From gallery</button></div>
+<input type="file" id="file" accept="image/*" capture="environment" hidden><input type="file" id="file2" accept="image/*" hidden></div>
+
+<div class="card pad" id="res" hidden><div id="status" class="m"></div>
+<div id="out" hidden>
+<label for="q">Search term (edit if needed)</label><input type="text" id="q">
+<div class="chips" id="alts"></div>
+<button class="g" id="less" style="width:100%;margin:0 0 12px">Remove last word</button>
+<div class="row" style="padding:0"><a class="btn" id="go" target="_blank" rel="noopener noreferrer">View sold listings</a></div>
+<p class="m" style="margin:10px 0 0">Sold items only, sorted by most recently ended.</p></div></div>
+
+<script>
+const $=id=>document.getElementById(id);let stream=null;
+const store={get(k){try{return localStorage.getItem(k)||""}catch(e){return ""}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+$("key").value=store.get("gkey");$("model").value=store.get("gmodel")||"gemini-2.5-flash";
+if(!$("key").value)$("set").open=true;
+$("save").onclick=()=>{store.set("gkey",$("key").value.trim());store.set("gmodel",$("model").value.trim());$("set").open=false};
+const url=q=>"https://www.ebay.com/sch/i.html?_nkw="+encodeURIComponent(q)+"&LH_Sold=1&LH_Complete=1&_sop=13";
+function setQ(q){$("q").value=q;$("go").href=url(q)}
+$("q").addEventListener("input",e=>setQ(e.target.value));
+$("less").onclick=()=>{const w=$("q").value.trim().split(/\s+/);if(w.length>1)w.pop();setQ(w.join(" "))};
+function show(el){$("view").replaceChildren(el)}
+function err(t){$("res").hidden=false;$("out").hidden=true;$("status").innerHTML="";const s=document.createElement("span");s.className="err";s.textContent=t;$("status").append(s)}
+$("cam").onclick=async()=>{
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920}},audio:false});
+    const v=document.createElement("video");v.srcObject=stream;v.playsInline=true;v.muted=true;await v.play();
+    show(v);$("snap").disabled=false;$("cam").textContent="Restart"}
+  catch(e){err("Camera blocked. Allow camera access for this site, or use Take photo / From gallery.")}
+};
+function toBlob(src,w,h){const s=Math.min(1,1600/Math.max(w,h));const c=document.createElement("canvas");c.width=w*s;c.height=h*s;
+  c.getContext("2d").drawImage(src,0,0,c.width,c.height);c.toBlob(identify,"image/jpeg",.85)}
+$("snap").onclick=()=>{const v=$("view").querySelector("video");if(!v)return;const b=v;toBlob(v,v.videoWidth,v.videoHeight);stream&&stream.getTracks().forEach(t=>t.stop())};
+$("up").onclick=()=>$("file").click();$("gal").onclick=()=>$("file2").click();
+$("file").onchange=$("file2").onchange=e=>{const f=e.target.files[0];if(!f)return;
+  const i=new Image();i.onload=()=>toBlob(i,i.width,i.height);i.src=URL.createObjectURL(f);e.target.value=""};
+const b64=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(",")[1]);f.readAsDataURL(b)});
+const PROMPT=`Identify the main item in this photo so it can be searched on eBay. First read any visible text: brand, model or part numbers, tags, labels, markings. Build a SHORT eBay search like a reseller would: brand plus model name or number (or brand plus item type if no model), 2-4 words, no colors, sizes, adjectives or filler. Short queries match more sold comps. Reply with ONLY JSON: {"seen":"one sentence on what you see, quoting any readable text","query":"2-4 words max","alternatives":["two alternate 2-3 word terms, one broader and one a different possible identification"]}`;
+async function identify(b){
+  const key=store.get("gkey"),model=store.get("gmodel")||"gemini-2.5-flash";
+  const im=document.createElement("img");im.src=URL.createObjectURL(b);show(im);
+  if(!key){$("set").open=true;err("Add your Gemini API key in Settings first.");return}
+  $("res").hidden=false;$("out").hidden=true;$("status").textContent="Identifying…";
+  try{
+    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+      method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},
+      body:JSON.stringify({contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:await b64(b)}}]}],generationConfig:{responseMimeType:"application/json",temperature:.2}})});
+    const d=await r.json();if(!r.ok)throw new Error(d.error&&d.error.message||"Request failed");
+    const t=d.candidates[0].content.parts.map(p=>p.text||"").join("");
+    const j=JSON.parse(t.replace(/```json|```/g,"").trim());
+    setQ(j.query);const a=$("alts");a.replaceChildren();
+    (j.alternatives||[]).slice(0,2).forEach(x=>{const n=document.createElement("button");n.className="g";n.textContent=x;n.onclick=()=>setQ(x);a.append(n)});
+    $("status").textContent="I see: "+(j.seen||"(no description)");$("out").hidden=false;
+  }catch(e){err("Couldn’t identify that: "+e.message)}
+}
+</script></main></body></html>
