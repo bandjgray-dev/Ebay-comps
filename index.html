@@ -97,7 +97,7 @@ async function identify(b){
     for(let i=0;i<tries.length;i++){
       used=tries[i];$("status").textContent="Trying "+used+"…";
       if(i>0)await new Promise(z=>setTimeout(z,700));
-      r=await call(used,true);if(r.status===400)r=await call(used,false);d=await r.json();
+      r=await call(used,true);if(r.status===400||r.status===429)r=await call(used,false);d=await r.json();
       if(r.ok||![404,429,500,503].includes(r.status))break;
     }
     if(!r.ok)throw new Error(d.error&&d.error.message||"Request failed");
@@ -106,6 +106,6 @@ async function identify(b){
     setQ(j.query);const a=$("alts");a.replaceChildren();
     (j.alternatives||[]).slice(0,2).forEach(x=>{const n=document.createElement("button");n.className="g";n.textContent=x;n.onclick=()=>setQ(x);a.append(n)});
     $("status").textContent="["+used+"] I see: "+(j.seen||"(no description)");$("out").hidden=false;
-  }catch(e){err("Couldn’t identify that: "+e.message)}
+  }catch(e){err(/quota/i.test(e.message)?"Gemini quota reached for this key (free tier is limited per minute and per day). Wait a minute and try once, or try again tomorrow. A new key from a different Google project or enabling billing also fixes it.":"Couldn’t identify that: "+e.message)}
 }
 </script></main></body></html>
